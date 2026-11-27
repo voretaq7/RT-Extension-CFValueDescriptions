@@ -1,0 +1,8 @@
+%# The stock Select widget, unchanged, with its option labels described.
+<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField, RenderType => $RenderType &>\
+<& /Elements/EditCustomFieldSelect, %ARGS &>\
+</&>
+<%args>
+$CustomField => undef
+$RenderType  => undef
+</%args>

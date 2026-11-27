@@ -1,0 +1,16 @@
+<%init>
+# Called from /Elements/ShowCustomFields for each value it prints, with the
+# name of the component that prints it. RT has no ShowCustomFieldSelect, so
+# Select values are printed as the plain name. For fields with a DisplayStyle
+# in %CFValueDescriptions, print them with their description instead.
+# If something else already chose a component, leave it.
+return unless $Name && ref $Name eq 'SCALAR';
+return unless ( $$Name // '' ) eq 'ShowCustomFieldSelect';
+return if $m->comp_exists('/Elements/ShowCustomFieldSelect');    # a site's own
+return unless RT::Extension::CFValueDescriptions->DisplayEnabled($CustomField);
+$$Name = '/Elements/ShowCustomFieldSelectDescribed';
+</%init>
+<%args>
+$Name        => undef
+$CustomField => undef
+</%args>

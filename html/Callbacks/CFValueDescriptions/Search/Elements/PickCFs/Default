@@ -1,0 +1,20 @@
+<%init>
+# Query Builder (ticket, transaction and asset searches): label Select
+# values "name (description)" there too. The value that goes into the query
+# stays the plain name. Only the stock widget is wrapped; if something else
+# (e.g. RT::Extension::RefreshExternalCF, which labels values itself)
+# already replaced it, leave it alone.
+return unless ref $Conditions eq 'ARRAY';
+for my $line (@$Conditions) {
+    my $value = ref $line eq 'HASH' ? $line->{Value} : undef;
+    next unless ref $value eq 'HASH'
+        && ( $value->{Type} // '' ) eq 'component'
+        && ( $value->{Path} // '' ) eq '/Elements/SelectCustomFieldValue';
+    my $cf = ref $value->{Arguments} eq 'HASH' ? $value->{Arguments}{CustomField} : undef;
+    next unless $cf && RT::Extension::CFValueDescriptions->Enabled( $cf, 'Dropdown' );
+    $value->{Path} = '/Elements/SelectCustomFieldValueDescribed';
+}
+</%init>
+<%args>
+$Conditions => undef
+</%args>

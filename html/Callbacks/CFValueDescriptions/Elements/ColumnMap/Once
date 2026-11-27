@@ -1,0 +1,67 @@
+<%init>
+# Search results (and dashboards, and every other ticket/asset list RT
+# draws with /Elements/CollectionList): a custom field column shows the
+# value's name, as RT does, with the ticket view's text (DisplayStyle,
+# DisplayFormat, DisplayFormatFields) as its tooltip, for fields with a
+# DisplayStyle in %CFValueDescriptions.
+#
+# Called once per server process with RT's generic column map. The
+# CustomField column (also "CF" and "CustomFieldView") draws values with
+# its "render" sub; wrap it. Only cells of the HTML results table are
+# changed: the spreadsheet (TSV) export and anything else that reads the
+# column map get RT's plain names. The tooltip is RT's own Bootstrap
+# tooltip (data-bs-toggle="tooltip", set up by RT's init.js).
+return unless ref $COLUMN_MAP eq 'HASH' && ref $COLUMN_MAP->{CustomField} eq 'HASH';
+my $column = $COLUMN_MAP->{CustomField};
+my $orig   = $column->{render};
+return unless ref $orig eq 'CODE' && !$column->{cfvd_wrapped}++;
+
+my $render = sub {
+    my ( $cf, $ocfvs ) = @_;
+    my $m = $HTML::Mason::Commands::m;
+    return $orig->(@_)
+        unless $cf && $cf->id && ref $ocfvs eq 'ARRAY' && @$ocfvs
+        && grep( { $_->path eq '/Elements/CollectionAsTable/Row' } $m->callers )
+        && !$m->comp_exists( '/Elements/ShowCustomField' . $cf->Type )    # a site's own
+        && RT::Extension::CFValueDescriptions->DisplayEnabled($cf);
+
+    my @values = eval {
+        my $settings = RT::Extension::CFValueDescriptions->Settings($cf);
+        my $cache    = $m->notes( 'CFVD-Lookup-' . $cf->id ) || $m->notes( 'CFVD-Lookup-' . $cf->id, {} );
+        my $found    = RT::Extension::CFValueDescriptions->LookupValues(
+            $cf, [ map { $_->Content } @$ocfvs ], $m->notes( 'CF-' . $cf->id . '-Values' ), $cache );
+        my $esc = sub { $m->interp->apply_escapes( $_[0] // '', 'h' ) };
+        map {
+            my $name  = $_->Content // '';
+            my $cands = $found->{$name} || [];
+            my $value = RT::Extension::CFValueDescriptions->PickValue(
+                $cf, $cands, @$cands > 1 ? $_->Object : undef );
+            my $tip = $value ? RT::Extension::CFValueDescriptions->DisplayText( $cf, $value, $settings ) : undef;
+            defined $tip
+                ? \( '<data class="cfvd-value" value="' . $esc->($name) . '" title="' . $esc->($tip)
+                     . '" data-bs-toggle="tooltip">' . $esc->($name) . '</data>' )
+                : $name;
+        } @$ocfvs;
+    };
+    if ($@) {
+        RT->Logger->warning("CFValueDescriptions: results column for custom field '" . $cf->Name . "': $@");
+        return $orig->(@_);
+    }
+
+    # Same list markup as RT's own render.
+    if ( @values > 1 ) {
+        for my $value ( splice @values ) {
+            push @values, \"<li>", $value, \"</li> \n";
+        }
+        @values = ( \"<ul class='cf-values'>", @values, \"</ul>" );
+    }
+    return @values;
+};
+
+$column->{render} = $render;
+$COLUMN_MAP->{CustomFieldView}{render} = $render
+    if ref $COLUMN_MAP->{CustomFieldView} eq 'HASH' && ( $COLUMN_MAP->{CustomFieldView}{render} || 0 ) == $orig;
+</%init>
+<%args>
+$COLUMN_MAP => undef
+</%args>

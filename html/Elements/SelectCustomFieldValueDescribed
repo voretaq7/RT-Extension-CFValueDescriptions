@@ -1,0 +1,9 @@
+%# RT's search-page value widget, with option labels rewritten to
+%# "name (description)" by /Elements/AddCFValueDescriptions. Uses only the
+%# value list the core widget just loaded; never fetches.
+<&| /Elements/AddCFValueDescriptions, CustomField => $CustomField, RenderType => 'Dropdown' &>\
+<& /Elements/SelectCustomFieldValue, %ARGS &>\
+</&>
+<%args>
+$CustomField => undef
+</%args>

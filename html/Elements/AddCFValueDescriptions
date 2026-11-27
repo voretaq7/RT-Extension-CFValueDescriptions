@@ -1,0 +1,155 @@
+%# Filter: <&| /Elements/AddCFValueDescriptions, CustomField => $cf &> ... </&>
+%#
+%# Optional arguments:
+%#   RenderType  how the wrapped markup is drawn (default: the field's own)
+%#   Values      the values the wrapped markup was drawn from, when that isn't
+%#               the field's full list: an arrayref of hashes as an external
+%#               source returns them ({ name, description, ... }) or of
+%#               RT::CustomFieldValue objects. Used e.g. by
+%#               RT::Extension::RefreshExternalCF for one-category lists.
+%#
+%# Adds each value's description to the labels in the wrapped content,
+%# per the field's %CFValueDescriptions settings:
+%#   dropdowns    the <option> labels become sprintf(Format, FormatFields...)
+%#   lists        each radio/checkbox <label> gets the description (ListStyle)
+%#   checkbox     the single checkbox's empty <label> gets the checked value's
+%# Option and input values (what is saved) are not touched.
+<% $content |n %>\
+<%init>
+my $content = $m->content;
+
+# NB: a "return" in <%init> would skip the output line above and drop the
+# field entirely, so all early exits happen inside this sub.
+my $describe_options = sub {
+    return unless defined $content && length $content;
+    return unless $CustomField && $CustomField->id;
+    return unless RT::Extension::CFValueDescriptions->Enabled($CustomField);
+    my $settings = RT::Extension::CFValueDescriptions->Settings($CustomField);
+    my $type     = $RenderType || $CustomField->RenderType || '';
+
+    # Never cause a fetch. Use the values the caller says the markup was
+    # drawn from, else the value list RT already loaded to draw this field
+    # in this request (CachedCustomFieldValues keeps it in $m->notes under
+    # this key). If neither is there -- e.g. a lazy placeholder from
+    # RT::Extension::RefreshExternalCF -- leave the markup alone rather
+    # than load the list.
+    my @values;
+    if ( ref $Values eq 'ARRAY' ) {
+        @values = grep { ref } @$Values;
+    }
+    else {
+        my $collection = $m->notes( 'CF-' . $CustomField->Id . '-Values' );
+        return unless $collection;
+        $collection->GotoFirstItem;
+        while ( my $v = $collection->Next ) { push @values, $v }
+        $collection->GotoFirstItem;
+    }
+
+    # The values in the order they were rendered, each with its description
+    # and its label (Format / FormatFields).
+    my @list;
+    for my $v (@values) {
+        my $f = RT::Extension::CFValueDescriptions->Fields($v);
+        push @list, [ $f->{name} // '', $f->{description},
+            RT::Extension::CFValueDescriptions->LabelFor( $CustomField, $v, $settings ) ];
+    }
+
+    # Nothing to add to any value: leave the markup alone.
+    return unless grep { ( defined $_->[1] && length $_->[1] ) || $_->[2] ne $_->[0] } @list;
+
+    my %by_name;
+    $by_name{ $_->[0] } //= $_
+        for grep { ( defined $_->[1] && length $_->[1] ) || $_->[2] ne $_->[0] } @list;
+
+    my $esc = sub { my $s = shift; $m->interp->apply_escapes( $s, 'h' ) };
+
+    # Pair options with values in order, so values that share a name in
+    # different categories keep their own description. The list is rendered
+    # twice for cascading fields (RT's hidden "-Complete" select and the
+    # visible one), so when the order breaks, re-sync by name. Returns
+    # ( description, label ).
+    my $i = 0;
+    my $describe = sub {
+        my $name = shift;
+        return unless length $name;
+        for my $pass ( 1, 2 ) {
+            for my $j ( ( $pass == 1 ? $i : 0 ) .. ( $pass == 1 ? $#list : $i - 1 ) ) {
+                next unless $list[$j][0] eq $name;
+                $i = $j + 1;
+                return @{ $list[$j] }[ 1, 2 ];
+            }
+        }
+        return $by_name{$name} ? @{ $by_name{$name} }[ 1, 2 ] : ();
+    };
+
+    my $described = sub { my $d = shift; defined $d && length $d };
+
+    if ( $type eq 'List' ) {
+        # Radio buttons / checkboxes, one per value:
+        #   <input ... type="radio" ... value="NAME" ... /> <label ...>NAME</label>
+        # The "(no value)" radio has an empty value and is left alone.
+        my $style = $settings->{ListStyle};
+        $content =~ s{(<input\b[^>]*?\btype="(?:radio|checkbox)"[^>]*?\bvalue=")([^"]*)("[^>]*?)(\s*/?>)(\s*<label\b[^>]*)>(.*?)(</label>)}{
+            my ( $open, $raw, $rest, $end, $lopen, $label, $close ) = ( $1, $2, $3, $4, $5, $6, $7 );
+            my $name = HTML::Entities::decode_entities($raw);
+            my ( $desc, $text ) = $describe->($name);
+            my $has_desc = $described->($desc);
+            my $change = $rest !~ /\bdata-description=/
+                && ( $style eq 'inline' ? ( $has_desc || ( defined $text && $text ne $name ) ) : $has_desc );
+            if ($change) {
+                # inline: the label (Format / FormatFields); muted, below:
+                # the name, then the description.
+                my $d = $has_desc ? $esc->($desc) : '';
+                $text = $style eq 'inline'
+                    ? $esc->($text)
+                    : $label . ( $style eq 'below'
+                        ? '<span class="cfvd-description d-block text-muted small">' . $d . '</span>'
+                        : ' <span class="cfvd-description text-muted small">' . $d . '</span>' );
+                $open . $raw . $rest . ( $has_desc ? ' data-description="' . $d . '"' : '' ) . $end
+                    . $lopen . ( $has_desc ? ' title="' . $d . '"' : '' ) . '>' . $text . $close;
+            }
+            else {
+                $open . $raw . $rest . $end . $lopen . '>' . $label . $close;
+            }
+        }gse;
+        return;
+    }
+
+    if ( $type eq 'Checkbox' ) {
+        # One checkbox: the field's first value when unchecked, its second
+        # when checked. RT leaves its label empty; show the checked value's
+        # description there.
+        $content =~ s{(<input\b[^>]*?\bdata-checked-value=")([^"]*)("[^>]*>\s*<label\b[^>]*)>(</label>)}{
+            my ( $open, $raw, $rest, $close ) = ( $1, $2, $3, $4 );
+            my $name = HTML::Entities::decode_entities($raw);
+            my $desc = @list > 1 && $list[1][0] eq $name ? $list[1][1]
+                     : $by_name{$name} ? $by_name{$name}[1] : undef;
+            $described->($desc)
+                ? $open . $raw . $rest . ' title="' . $esc->($desc) . '">' . $esc->($desc) . $close
+                : $open . $raw . $rest . '>' . $close;
+        }se;
+        return;
+    }
+
+    $content =~ s{(<option\b[^>]*?\bvalue=")([^"]*)("[^>]*)>(.*?)(</option>)}{
+        my ( $open, $raw, $rest, $label, $close ) = ( $1, $2, $3, $4, $5 );
+        my $name = HTML::Entities::decode_entities($raw);
+        my ( $desc, $text ) = $describe->($name);
+        my $has_desc = $described->($desc);
+        ( ( $has_desc || ( defined $text && $text ne $name ) ) && $rest !~ /\bdata-description=/ )
+            ? $open . $raw . $rest
+              . ( $has_desc ? ' title="' . $esc->($desc) . '" data-description="' . $esc->($desc) . '"' : '' ) . '>'
+              . $esc->($text) . $close
+            : $open . $raw . $rest . '>' . $label . $close;
+    }gse;
+};
+$describe_options->();
+</%init>
+<%once>
+use HTML::Entities ();
+</%once>
+<%args>
+$CustomField => undef
+$RenderType  => undef
+$Values      => undef
+</%args>

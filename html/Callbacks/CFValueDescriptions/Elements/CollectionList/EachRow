@@ -1,0 +1,52 @@
+<%init>
+# Before the first row of a results table: look up, in one go, every value
+# set on this page's records for each custom field column that shows
+# tooltips (see ../ColumnMap/Once). One query for the names on the page,
+# then one lookup per field (one ExternalValuesForNames call for an
+# external source). The cells then find their values in the request's
+# cache. If this can't be done, the cells look their names up themselves.
+return unless $Record && ref $Format eq 'ARRAY';
+
+my ($list) = $m->callers(1);
+return unless $list && $list->path eq '/Elements/CollectionList';
+my %list_args  = $m->caller_args(1);
+my $collection = $list_args{Collection} or return;
+
+my $key = 'CFVD-Prefetched-' . Scalar::Util::refaddr($collection);
+return if $m->notes($key);
+$m->notes( $key, 1 );
+
+eval {
+    my %done;
+    for my $col (@$Format) {
+        my $attr = $col->{attribute} || $col->{last_attribute} || '';
+        my ($cf_name) = $attr =~ /^(?:CustomField|CF|CustomFieldView)\.\{(.+)\}$/ or next;
+        next if $done{$cf_name}++;
+        my $cf = $Record->LoadCustomFieldByIdentifier($cf_name);
+        next unless $cf && $cf->id;
+        next if $m->comp_exists( '/Elements/ShowCustomField' . $cf->Type );
+        next unless RT::Extension::CFValueDescriptions->DisplayEnabled($cf);
+
+        my @ids = map { $_->id } @{ $collection->ItemsArrayRef };
+        last unless @ids;
+        my $ocfvs = RT::ObjectCustomFieldValues->new( $session{CurrentUser} );
+        $ocfvs->Limit( FIELD => 'CustomField', VALUE => $cf->id );
+        $ocfvs->Limit( FIELD => 'ObjectType',  VALUE => ref $Record );
+        $ocfvs->Limit( FIELD => 'ObjectId', OPERATOR => 'IN', VALUE => \@ids );
+        $ocfvs->Limit( FIELD => 'Disabled', VALUE => 0 );
+        my %names;
+        $names{ $_->Content // '' } = 1 for @{ $ocfvs->ItemsArrayRef };
+        delete $names{''};
+        next unless %names;
+
+        my $cache = $m->notes( 'CFVD-Lookup-' . $cf->id ) || $m->notes( 'CFVD-Lookup-' . $cf->id, {} );
+        RT::Extension::CFValueDescriptions->LookupValues(
+            $cf, [ sort keys %names ], $m->notes( 'CF-' . $cf->id . '-Values' ), $cache );
+    }
+    1;
+} or RT->Logger->warning("CFValueDescriptions: looking up the results page's values: $@");
+</%init>
+<%args>
+$Record => undef
+$Format => undef
+</%args>

@@ -1,0 +1,16 @@
+<%init>
+# Called from /Elements/EditCustomField (SELF:Content) right before the
+# per-type edit component is chosen. Wrap only the stock Select widget; if
+# something else already changed it -- RT's "Set from external source"
+# Display override for user CFs, or RT::Extension::RefreshExternalCF,
+# which applies our filter itself -- leave it alone.
+return unless $Name && ref $Name eq 'SCALAR';
+return unless ( $$Name // '' ) =~ m{^(?:/Elements/)?EditCustomFieldSelect$};
+return unless RT::Extension::CFValueDescriptions->Enabled( $CustomField, $ARGS{RenderType} );
+
+$$Name = '/Elements/EditCustomFieldSelectDescribed';
+</%init>
+<%args>
+$Name        => undef
+$CustomField => undef
+</%args>

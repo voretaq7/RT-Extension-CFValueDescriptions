@@ -1,0 +1,55 @@
+%# One value of a Select custom field on a record's page (ticket view,
+%# asset view, ...), printed by /Elements/ShowCustomFields: the name with
+%# its description, per the field's Display, DisplayFormat and
+%# DisplayFormatFields settings in %CFValueDescriptions. A value with
+%# nothing to add is printed as the plain name, as RT prints it.
+%#
+%# The value is wrapped in <data value="name"> (not a <span>: RT's theme
+%# greys every span inside a list item, i.e. multi-value fields).
+%#
+%# The values are looked up once per field and record (all of the record's
+%# names for the field together) and never by loading an external source's
+%# whole list: see RT::Extension::CFValueDescriptions->DisplayValues.
+<%init>
+my $name = $Object->Content // '';
+my $esc  = sub { $m->interp->apply_escapes( $_[0] // '', 'h' ) };
+
+my $out = eval {
+    my $cf     = $Object->CustomFieldObj;
+    my $record = $Object->Object;
+    my $key    = join '-', 'CFVD-Display', $cf->id, ref($record), $record->id;
+    my $found  = $m->notes($key);
+    unless ($found) {
+        my @names = map { $_->Content } @{ $record->CustomFieldValues( $cf->id )->ItemsArrayRef };
+        my $cache = $m->notes( 'CFVD-Lookup-' . $cf->id ) || $m->notes( 'CFVD-Lookup-' . $cf->id, {} );
+        $found = RT::Extension::CFValueDescriptions->DisplayValues(
+            $cf, \@names, $record, $m->notes( 'CF-' . $cf->id . '-Values' ), $cache );
+        $m->notes( $key, $found );
+    }
+    my $value = $found->{$name} or return undef;
+
+    my $settings = RT::Extension::CFValueDescriptions->Settings($cf);
+    my $style    = $settings->{DisplayStyle};
+    my $desc     = RT::Extension::CFValueDescriptions->Fields($value)->{description};
+    my $has_desc = defined $desc && !ref $desc && length $desc;
+    my $title    = $has_desc ? ' title="' . $esc->($desc) . '"' : '';
+
+    if ( $style eq 'inline' ) {
+        my $label = RT::Extension::CFValueDescriptions->LabelFor( $cf, $value, $settings, 'display' );
+        return undef if $label eq $name && !$has_desc;
+        return '<data class="cfvd-value" value="' . $esc->($name) . '"' . $title . '>' . $esc->($label) . '</data>';
+    }
+    return undef unless $has_desc;
+    return '<data class="cfvd-value" value="' . $esc->($name) . '"' . $title . '>' . $esc->($name)
+        . ( $style eq 'below'
+            ? '<span class="cfvd-description d-block text-muted small">' . $esc->($desc) . '</span>'
+            : ' <span class="cfvd-description text-muted small">' . $esc->($desc) . '</span>' )
+        . '</data>';
+};
+RT->Logger->warning("CFValueDescriptions: showing '$name': $@") if $@;
+$m->out( defined $out ? $out : $esc->($name) );
+return;
+</%init>
+<%args>
+$Object
+</%args>
