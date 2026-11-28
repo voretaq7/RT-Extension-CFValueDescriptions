@@ -277,3 +277,11 @@ external source returns them (`{ name, description, ... }`) or of
 # AI
 
 This extension was coded with assistance from Claude & manually reviewed.
+
+## Tests
+
+`claude-tests/` has Playwright tests that run against a live RT 6 with only
+this extension installed, using their own fixture and test data source
+(`setup.pl`): dropdown labels, lists and checkboxes, the configuration
+rules, `FormatFields`, the ticket view and search results. See
+`claude-tests/README.md` for how to run them.
