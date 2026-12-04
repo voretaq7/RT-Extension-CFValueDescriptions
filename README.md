@@ -189,8 +189,7 @@ On the ticket view the panels are drawn before their inline-edit forms, so
 for a field that isn't lazy the full list usually isn't loaded yet and
 `ExternalValuesForNames` is called too (one small call); the edit form
 then loads the list as before. With RefreshExternalCF's lazy fields, it's
-the only call: opening the editor later does the usual lazy load (no
-`RefreshExternalValues`, so your source's cache is used).
+the only call: opening the editor later does the usual lazy load.
 
 ### Search results and dashboards
 
